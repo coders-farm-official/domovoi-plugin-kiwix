@@ -1,0 +1,125 @@
+# domovoi-plugin.toml — the Kiwix offline-knowledge plugin manifest.
+#
+# NOTE (manifest/code drift rule): everything declared here is
+# cross-checked against what register() actually registers at install
+# time. Code is authoritative — a value mismatch fails the install.
+
+[plugin]
+slug = "kiwix"
+name = "Kiwix Offline Library"
+version = "1.5.0"
+publisher = "Coders Farm"
+license = "MIT"
+description = "Offline knowledge for the whole house: runs a Kiwix server (Docker) over your ZIM archives (Wikipedia, WikiMed, iFixit, Wiktionary, ...), answers 'look up X' by voice with progressive summaries, grounds chat mode on your local library, and adds a Library tab with a built-in archive download manager. With the managed server and the house's own Ollama, questions stay on your network."
+homepage = "https://github.com/coders-farm-official/domovoi-plugin-kiwix"
+# Needs sdk.speech (SDK 1.1) for the progressive spoken summaries and
+# @device_endpoint (SDK 1.3: the household actions take the household
+# token).
+domovoi_api = ">=1.3,<2.0"
+
+[entry_points]
+core = "domovoi_plugin_kiwix.core"
+web = "domovoi_plugin_kiwix.web"
+
+[requirements]
+# No Python requirements — HTTP via the SDK client, HTML via stdlib.
+system = [
+  { tool = "docker", required = true, help = "The Kiwix server runs as a Docker container. Install Docker Desktop (Windows) or Docker Engine and make sure 'docker' is on PATH. Without it the plugin loads degraded: the Library tab still works against an external server URL." },
+]
+
+[[handlers]]
+name = "kiwix"
+# 460: general plugin space. Every pattern is verb-anchored ("look up",
+# "search the library for", "what does the encyclopedia say about") —
+# no overlap with core library's "find X in my library" at 310.
+band = 460
+requires_network = "no"
+chat_exposed = true
+label = "Offline library"
+tone = "info"
+icon = "web/static/icon.svg"
+corpus = [
+  "look up quantum entanglement",
+  "search the library for red pandas",
+  "what does the encyclopedia say about sourdough",
+]
+
+# The Docker container this plugin runs, for the core's container guard
+# (Domovoi SDK 1.5; an older core ignores this table). Since 1.4.3 the
+# image is a version tag pinned to its digest (provision.DEFAULT_IMAGE;
+# the two must match), so the guard checks the very image. guard.py
+# reports the live name, image and state (stopped while there are no
+# archives yet).
+[[containers]]
+id = "server"
+name = "domovoi-kiwix"
+image = "ghcr.io/kiwix/kiwix-serve:3.8.2@sha256:e478554a9920412eeb5ce1d73f24e4b28445ebed233187cdd03c623c32be46a5"
+required = true
+label = "the Kiwix server"
+
+# Uninstalling removes the server container (SDK 1.22, uninstall.py), on
+# keep and purge alike; purge also deletes unfinished downloads (.part
+# files in the archive folder's .incoming). Books in the archive folder are
+# never deleted. Disabling still leaves the server running.
+# Additive: a core before SDK 1.22 (Domovoi 1.5.0) ignores this table and
+# uninstalls the plugin as before, leaving the server running.
+[uninstall]
+hook = true
+keep = "Stops and removes the Kiwix server. Your books, lookup history and settings stay on this machine for a reinstall."
+purge = "Stops and removes the Kiwix server and deletes its lookup history, unfinished downloads and settings. Books in your archive folder are kept, unless that folder is inside the plugin's own data folder."
+
+[[workers]]
+name = "kiwix_watchdog"
+kind = "poll"
+[[workers]]
+name = "kiwix_downloader"
+kind = "poll"
+[[workers]]
+name = "kiwix_history_cleanup"
+kind = "poll"
+[[workers]]
+name = "kiwix_provision"
+kind = "startup"
+
+[config]
+env_prefix = "KIWIX_"
+
+[permissions]
+network = true
+subprocess = true
+filesystem_outside_data = true
+warnings = [
+  "Runs a Kiwix server on the Domovoi server as a Docker container (pulls the official kiwix-serve image, a fixed version, on first start; it runs with its privileges dropped, a read-only file system and a memory limit) and creates the ZIM archive folder you configure (default ~/Kiwix/zims).",
+  "The download manager fetches multi-gigabyte archive files from the official Kiwix library (library.kiwix.org) when YOU queue them — nothing downloads on its own.",
+  "Lookups and summaries run against the Kiwix server and the Ollama in this plugin's settings. With the defaults (the managed Kiwix server on this machine and a local Ollama) questions and answers stay on this machine; if you point either setting at another server, your questions are sent to that server.",
+  "Keeps a History of lookups asked by voice in a room or on the Library page, which every paired device can read (the question, the room, the answer, and who asked when voice ID knew; only admins see who), for 30 days by default. Lookups asked in a chat are not kept. History is never kept longer than Domovoi keeps voice history when Domovoi says how long that is. On Domovoi versions that don't yet tell plugins when voice history is deleted, \"forget me\" and deleting voice history don't reach this History: an admin can clear it on the Library tab.",
+  "The Kiwix reader is reachable by other devices on your LAN on its configured port (default 9467).",
+  "Runs the docker CLI on your machine to create, start, stop, and recreate the container.",
+]
+
+[web]
+scripts = ["web/static/library.jsx"]
+
+[[web.pages]]
+route = "library"
+page = "LibraryPage"
+nav_label = "Library"
+nav_icon = "web/static/icon.svg"
+nav_order = 58
+badge = { endpoint = "/api/plugins/kiwix/badge", key = "active_downloads" }
+
+[[realtime]]
+notify_channel = "plugin_kiwix_server_changed"
+realtime_channel = "kiwix.server"
+snapshot = "snapshot_server"
+[[realtime]]
+notify_channel = "plugin_kiwix_downloads_changed"
+realtime_channel = "kiwix.downloads"
+snapshot = "snapshot_downloads"
+[[realtime]]
+notify_channel = "plugin_kiwix_lookups_changed"
+realtime_channel = "kiwix.lookups"
+snapshot = "snapshot_lookups"
+
+[assets]
+migrations_dir = "migrations"
