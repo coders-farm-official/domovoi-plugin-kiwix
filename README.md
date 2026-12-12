@@ -107,7 +107,8 @@ for browsing on any LAN device.
   interrupted update left behind) is stopped and removed, with **keep**
   and **purge** alike.
   **Purge** also deletes the unfinished downloads (the `.part` files in
-  the archive folder's `.incoming` folder), and Domovoi deletes the
+  the archive folder's `.incoming` folder; two houses sharing one archive
+  folder share that folder too, so give each its own), and Domovoi deletes the
   plugin's lookup history, download list and settings. Your books are
   never deleted: they live in the archive folder you chose (default
   `~/Kiwix/zims`), not in the plugin's data folder; only if you pointed
@@ -116,8 +117,12 @@ for browsing on any LAN device.
 * On older Domovoi, uninstall leaves the server running as before, and
   so does an uninstall whose cleanup failed (Docker not running, say: the
   uninstall still completes and says so). Remove it by hand with
-  `docker rm -f domovoi-kiwix` (your archives are just files and are
-  never touched).
+  `docker rm -f <this house's container>` (your archives are just files and
+  are never touched). Its name is in the Library tab's server card; to
+  list this house's with Domovoi 1.6.0 or later, run
+  `docker ps -a --filter label=org.domovoi.house=<your house suffix>`. Only
+  a server kept under the old name (`domovoi-kiwix`) is named by the bare
+  name, and only on older Domovoi or after an upgrade kept it.
 * Library search never mixes languages (kiwix-serve refuses a search
   that does): archives are searched one language at a time, in the
   order of the biggest book. Since 1.1.3 a book that lists several
@@ -244,6 +249,30 @@ says it created it there, on the port it publishes, and it serves this
 house's archive folder), that name is kept for good: nothing is renamed or
 recreated. Otherwise (nothing there, or another house's) this house's
 server gets the new name.
+
+**A record is not proof, so a kept server carries a claim.** Both of two
+houses that ran the plugin before 1.6.0 can hold a record that matches the
+one old server, and a house restored from a backup carries the original's.
+From 1.5.1 the first house to act on the server makes a small labelled
+volume (`domovoi-kiwix-claim`), and before this house stops, removes,
+replaces or starts the server it checks the claim is its own. If it is
+another house's, nothing is changed and the Library says "The Kiwix
+container 'domovoi-kiwix' on this machine belongs to another Domovoi house,
+so this house leaves it alone": change the **Container name** setting to run
+this house's own server. A restore from another house's backup behaves the
+same way: the claim decides, and the other house's server is left alone.
+Uninstalling removes the claim last, and only when it is this house's. On an
+older Domovoi there is no claim, but a container carrying a house label is
+never touched.
+
+Known limits: `docker volume prune -a` removes an unused claim volume, and
+the next house to act makes it again; two houses that both adopted under
+1.5.0 are settled by whichever acts first. The claim records which house acted first, not which house made the server: while the original house hasn't claimed it yet (it still runs an older Domovoi or an older version of this plugin), a copy restored from its backup that runs this version first takes the server.
+
+If this house's own server can't start because an older server under the old
+name holds the port, the Library names that container and the two ways out:
+remove it by hand (if it is this house's), or give this house's server a
+different HTTP port.
 
 Until the core knows the house's identity (its database not answering at
 boot), or while Docker doesn't answer, the server is not started, stopped

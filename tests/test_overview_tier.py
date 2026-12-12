@@ -68,7 +68,7 @@ def reads(monkeypatch):
     """The overview's five reads, counted, with one lookup on file."""
     count = {"reads": 0}
 
-    async def server(_s):
+    async def server(_s, **_k):
         count["reads"] += 1
         return {"status": "online"}
 

@@ -7,7 +7,7 @@
 [plugin]
 slug = "kiwix"
 name = "Kiwix Offline Library"
-version = "1.5.0"
+version = "1.5.1"
 publisher = "Coders Farm"
 license = "MIT"
 description = "Offline knowledge for the whole house: runs a Kiwix server (Docker) over your ZIM archives (Wikipedia, WikiMed, iFixit, Wiktionary, ...), answers 'look up X' by voice with progressive summaries, grounds chat mode on your local library, and adds a Library tab with a built-in archive download manager. With the managed server and the house's own Ollama, questions stay on your network."

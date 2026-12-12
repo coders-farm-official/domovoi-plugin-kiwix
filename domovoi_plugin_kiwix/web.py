@@ -49,7 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from domovoi.webkit import admin_required, device_endpoint
 
-from domovoi_plugin_kiwix.public import HOUSEHOLD_LOOKUPS_SQL, public_url
+from domovoi_plugin_kiwix.public import HOUSEHOLD_LOOKUPS_SQL, household_server, public_url
 
 log = logging.getLogger(__name__)
 
@@ -89,9 +89,10 @@ def build_router(ctx: Any) -> APIRouter:
 
     @router.get("/overview")
     @device_endpoint        # carries the household's lookups: a paired device only
-    async def overview() -> dict[str, Any]:
+    async def overview(request: Request) -> dict[str, Any]:
+        admin = await _is_admin(request)
         async with session_scope() as s:
-            server = await _read_server(s)
+            server = await _read_server(s, admin=admin)
             folder = await _read_archive_folder(s)
             zims = await _read_zims(s)
             dl = await _read_downloads(s)
@@ -342,7 +343,7 @@ def build_router(ctx: Any) -> APIRouter:
 
 # ─── Reads ────────────────────────────────────────────────────────────────
 
-async def _read_server(session: AsyncSession) -> dict[str, Any] | None:
+async def _read_server(session: AsyncSession, *, admin: bool = False) -> dict[str, Any] | None:
     row = (
         await session.execute(
             text(f"SELECT {_SERVER_COLUMNS} FROM kiwix_server WHERE id = 1")
@@ -352,7 +353,9 @@ async def _read_server(session: AsyncSession) -> dict[str, Any] | None:
         return None
     out = dict(row)
     out["external_url"] = public_url(out.get("external_url"))
-    return out
+    # A household device never reads this house's suffix or the core's and
+    # Docker's own error text (an admin does).
+    return out if admin else household_server(out)
 
 
 async def _read_archive_folder(session: AsyncSession) -> str | None:

@@ -25,11 +25,16 @@ from domovoi.sdk import PluginSDK
 
 from domovoi_plugin_kiwix import SCHEMA, names, provision
 from domovoi_plugin_kiwix.client import KiwixClient
+from domovoi_plugin_kiwix.public import WAITING_PREFIX
 
 log = logging.getLogger(__name__)
 
 # Observed-status vocabulary — same open set as the sibling plugins:
 # online | starting | offline | stopped | missing | error | unknown.
+
+#: What a not-yet-settled name says (the rest of the line is for admins:
+#: ``public.household_server`` hides it from the household).
+WAITING = WAITING_PREFIX
 
 _VISIBLE_FIELDS = (
     "managed", "desired_state", "status", "container_state",
@@ -134,6 +139,12 @@ async def _update_row(
 # so reconcile says when it is working, and whether it has finished once
 # since this process started.
 _RECONCILING = 0
+#: Why the last pass left the server alone (another house's claim), or None.
+_REFUSED: str | None = None
+
+
+def refused() -> str | None:
+    return _REFUSED
 _CONVERGED_ONCE = False
 
 
@@ -223,6 +234,7 @@ async def reconcile(sdk: PluginSDK) -> str:
 
 
 async def _reconcile(sdk: PluginSDK) -> str:
+    global _REFUSED
     cfg = sdk.config
     row = await read_row(sdk)
     if row is None:
@@ -258,8 +270,22 @@ async def _reconcile(sdk: PluginSDK) -> str:
     # is touched, and the next pass tries again.
     try:
         name = await names.ensure(sdk, row)
+        # Before anything is stopped, removed, replaced or started: the
+        # server under this name must be this house's (names.guard).
+        await names.guard(name)
+        labels = names.labels(name)
+        _REFUSED = None
+    except names.ClaimedElsewhere as e:
+        _REFUSED = str(e)
+        msg = str(e)
+        log.warning("kiwix: %s", msg)
+        await _update_row(
+            sdk, {"managed": True, "status": "error", "last_error": msg},
+            notify_reason="claimed_elsewhere" if row["last_error"] != msg else None,
+        )
+        return "refused"
     except names.NotSettled as e:
-        msg = f"waiting before starting the Kiwix server: {e}"
+        msg = f"{WAITING}: {e}"
         await _update_row(
             sdk, {"managed": True, "last_error": msg},
             notify_reason="names_waiting" if row["last_error"] != msg else None,
@@ -313,7 +339,7 @@ async def _reconcile(sdk: PluginSDK) -> str:
             memory_mb=provision.memory_limit(getattr(cfg, "server_memory_mb", 0)),
             # Internet "never": Docker may not pull the image (R7-KIWIX-12).
             pull_never=_internet_turned_off(sdk),
-            labels=names.labels(name),
+            labels=labels,
         )
         await _update_row(
             sdk,
@@ -333,7 +359,7 @@ async def _reconcile(sdk: PluginSDK) -> str:
             log.info("kiwix: container %s -> %s", name, action)
         return action
     except Exception as e:  # noqa: BLE001 — reconcile must never kill a tick
-        msg = str(e)[:500]
+        msg = (await _port_held_by_old_server(cfg, name, e)) or str(e)[:500]
         log.warning("kiwix: reconcile failed: %s", msg)
         await _update_row(
             sdk,
@@ -341,6 +367,32 @@ async def _reconcile(sdk: PluginSDK) -> str:
             notify_reason="reconcile_error" if row["last_error"] != msg else None,
         )
         return "error"
+
+
+_PORT_BUSY = ("port is already allocated", "address already in use", "ports are not available")
+
+
+async def _port_held_by_old_server(cfg: Any, name: str, err: Exception) -> str | None:
+    """The new server can't take its port because an older server under the
+    bare name still holds it (this house didn't recognise it as its own, or
+    another house's): say so in plain words, with the two ways out."""
+    if not any(s in str(err).lower() for s in _PORT_BUSY):
+        return None
+    old = str(cfg.container_name)
+    if name == old or not names.supported():
+        return None
+    try:
+        there = await provision.container_state(old)
+    except Exception:  # noqa: BLE001 — only an explanation: the error stands
+        return None
+    if there is None:
+        return None
+    return (
+        f"The Kiwix server can't start because port {int(cfg.http_port)} is held by an "
+        f"older container, '{old}', that this house did not recognise as its own. If it "
+        f"is this house's own server, remove it by hand (docker rm -f {old}) and the "
+        "server starts by itself; if it belongs to another Domovoi house, give this "
+        "house's server a different HTTP port in the settings.")
 
 
 # ─── observe the live server ──────────────────────────────────────────────
@@ -375,6 +427,7 @@ async def probe_and_update(sdk: PluginSDK) -> dict[str, Any] | None:
     book_count = await client.total_books() if client else None
 
     docker_state = None
+    docker_unknown = False
     if cfg.manage_server and provision.docker_available():
         try:
             # This house's name for it (names.py); nothing of this house's
@@ -383,6 +436,8 @@ async def probe_and_update(sdk: PluginSDK) -> dict[str, Any] | None:
                 names.container_name(str(cfg.container_name)))
         except names.NotSettled:
             docker_state = None
+        except provision.DockerUnanswered:
+            docker_unknown = True       # Docker didn't answer: not "no container"
 
     fields: dict[str, Any] = {
         "container_state": docker_state[0] if docker_state else None,
@@ -424,7 +479,7 @@ async def probe_and_update(sdk: PluginSDK) -> dict[str, Any] | None:
                 desired_state=row["desired_state"],
                 docker_state=docker_state,
                 grace_sec=float(cfg.start_wait_sec),
-            )
+            ) if not docker_unknown else "unknown"
 
     changed = any(k in fields and fields[k] != row[k] for k in _VISIBLE_FIELDS)
     await _update_row(

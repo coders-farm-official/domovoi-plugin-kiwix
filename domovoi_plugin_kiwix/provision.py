@@ -115,12 +115,25 @@ def _parse_docker_time(raw: str) -> datetime | None:
         return None
 
 
+class DockerUnanswered(RuntimeError):
+    """Docker didn't say whether the container is there: not the same as
+    "there is none"."""
+
+
 async def container_state(name: str) -> tuple[str, datetime | None] | None:
-    rc, out, _ = await _run_docker(
+    """The container's state, or None when Docker says there is no such
+    container. Raises :class:`DockerUnanswered` when Docker doesn't answer."""
+    from domovoi_plugin_kiwix import names
+
+    rc, out, err = await _run_docker(
         "inspect", "-f", "{{.State.Status}}|{{.State.StartedAt}}", name,
         timeout=10.0,
     )
-    if rc != 0 or not out.strip():
+    if rc != 0:
+        if names._absent(err):
+            return None
+        raise DockerUnanswered("Docker didn't answer: " + ((err or "").strip()[:160] or f"exit {rc}"))
+    if not out.strip():
         return None
     status, _, started_raw = out.strip().partition("|")
     return status.strip(), _parse_docker_time(started_raw.strip())

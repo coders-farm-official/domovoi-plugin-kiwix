@@ -12,6 +12,7 @@ freshly downloaded) archive appears within one tick.
 from __future__ import annotations
 
 import dataclasses
+import re
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -28,7 +29,27 @@ def _range(lo: float | None = None, hi: float | None = None) -> dict:
     return {k: v for k, v in (("min", lo), ("max", hi)) if v is not None and k in names}
 
 
+_NAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\Z")
+#: Longest Container name: the names made from it (``-<house suffix>``,
+#: ``-previous``, ``-claim``) stay inside Docker's limits (names.py).
+MAX_CONTAINER_NAME = 100
+
+
 class KiwixSettings(BaseSettings):
+    @classmethod
+    def model_validate(cls, obj, *args, **kwargs):
+        """A save is checked (the core validates through here); loading what
+        is stored is not, so a name stored before the check (too long, say)
+        never keeps the plugin from loading: it waits, saying so in plain
+        words (names.ensure), until an admin saves a valid one."""
+        inst = super().model_validate(obj, *args, **kwargs)
+        name = str(inst.container_name)
+        if len(name) > MAX_CONTAINER_NAME or not _NAME_RE.match(name):
+            raise ValueError(
+                "Container name must be a Docker container name: letters, digits, _ . - only, "
+                f"starting with a letter or digit, at most {MAX_CONTAINER_NAME} characters")
+        return inst
+
     model_config = SettingsConfigDict(
         env_prefix="KIWIX_", env_file_encoding="utf-8", extra="ignore"
     )

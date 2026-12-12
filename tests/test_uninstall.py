@@ -94,7 +94,8 @@ async def test_keep_removes_the_server_and_leaves_everything_else(stub_sdk, dock
     docker.answers[("ps",)] = (
         0, "domovoi-kiwix\ndomovoi-kiwix-previous\ndomovoi-kiwix-old\n", "")
     await uninstall.run(stub_sdk, "keep")
-    ps, rm = docker.calls
+    ps, *looks, rm = docker.calls
+    assert all(c[0] == "inspect" for c in looks)      # each one's labels, as JSON
     assert ps[:2] == ("ps", "-a")
     assert "name=domovoi-kiwix" in ps and "name=domovoi-kiwix-previous" in ps
     assert rm == ("rm", "-f", "domovoi-kiwix", "domovoi-kiwix-previous")
@@ -106,7 +107,7 @@ async def test_purge_also_deletes_unfinished_downloads_never_books(stub_sdk, doc
     docker.answers[("ps",)] = (0, "domovoi-kiwix\n", "")
     (library / ".incoming" / "notes.txt").write_text("mine", encoding="utf-8")
     await uninstall.run(stub_sdk, "purge")
-    assert docker.calls[1] == ("rm", "-f", "domovoi-kiwix")
+    assert ("rm", "-f", "domovoi-kiwix") in docker.calls
     assert _books(library) == ["ifixit_en_all.zim", "wikipedia_en_all.zim"]
     assert list((library / ".incoming").glob("*.part")) == []
     # Anything else in the staging folder is left, and so is the folder.
@@ -353,6 +354,10 @@ def _ran() -> dict:
     return {"has_run": True} if "has_run" in params else {}
 
 
+#: What Docker says about the claim volume of the house the fixture below makes.
+_OUR_CLAIM = (0, '{"labels":{"org.domovoi.house":"1a2b3c4d"}}', "")
+
+
 @pytest.fixture
 def upgraded_house():
     """On a core with per-house Docker names (SDK 1.27): a house that adopted
@@ -378,6 +383,7 @@ def upgraded_house():
 async def test_disabled_plugin_cleanup_through_the_core(docker, upgraded_house):
     bootstrap.register_nvidia_dlls()
     docker.answers[("ps",)] = (0, "domovoi-kiwix\n", "")
+    docker.answers[("volume", "inspect")] = _OUR_CLAIM
     result = await LOADER.uninstall_cleanup(
         "kiwix", "purge", declared=True, install_dir=PLUGIN_ROOT, **_ran())
     assert result is not None and result.ok, result
@@ -395,10 +401,12 @@ async def test_enabled_plugin_cleanup_through_the_core(docker, upgraded_house):
                              update_registry_status=False)
     assert not server.uninstalling()               # a live register() is live
     docker.answers[("ps",)] = (0, "domovoi-kiwix\n", "")
+    docker.answers[("volume", "inspect")] = _OUR_CLAIM
     result = await LOADER.uninstall_cleanup(
         "kiwix", "keep", declared=True, install_dir=PLUGIN_ROOT, **_ran())
     assert result is not None and result.ok, result
-    assert docker.calls[-1] == ("rm", "-f", "domovoi-kiwix")
+    assert ("rm", "-f", "domovoi-kiwix") in docker.calls
+    assert docker.calls[-1][:2] == ("volume", "rm")        # the claim goes last
     assert "kiwix" not in LOADER.loaded
     assert WORKERS.worker_names("kiwix") == {}
 

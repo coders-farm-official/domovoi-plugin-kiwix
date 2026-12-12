@@ -195,6 +195,12 @@ def _build_core_router(sdk: PluginSDK) -> APIRouter:
             name = names.container_name(str(sdk.config.container_name))
         except names.NotSettled as e:
             raise HTTPException(status_code=409, detail=f"the Kiwix server isn't ready yet: {e}") from None
+        try:
+            await names.guard(name, fresh=True)
+        except names.ClaimedElsewhere as e:
+            raise HTTPException(status_code=409, detail=str(e)) from None
+        except names.NotSettled as e:
+            raise HTTPException(status_code=409, detail=f"the Kiwix server isn't ready yet: {e}") from None
         await provision.remove_container(name)
         await server._update_row(sdk, {"zims_signature": None}, notify_reason=None)
         await server.set_desired_state(sdk, "running")

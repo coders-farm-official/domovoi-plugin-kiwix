@@ -46,6 +46,7 @@ Library's cleanup failed: ...; its server may still be running".
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from pathlib import Path
@@ -218,6 +219,17 @@ async def run(sdk: Any, data: str) -> None:
         raise docker_error
 
 
+async def _labels(name: str) -> dict[str, str]:
+    """The labels of container ``name``, as JSON (never split from text)."""
+    out = await _docker("docker inspect", "inspect", "--type", "container",
+                        "--format", "{{json .Config.Labels}}", "--", name, timeout=LIST_SEC)
+    try:
+        found = json.loads(out.strip() or "null")
+    except ValueError:
+        raise CleanupError(f"Docker's answer about the container '{name}' couldn't be read") from None
+    return {str(k): str(v) for k, v in found.items()} if isinstance(found, dict) else {}
+
+
 async def _remove_server(sdk: Any, data: str) -> None:
     wanted = await candidates(sdk)
     if not wanted:
@@ -227,17 +239,51 @@ async def _remove_server(sdk: Any, data: str) -> None:
         filters += ["--filter", f"name={name}"]
     # The name filter matches part of a name: keep only exact ones, and only
     # this house's (names.owned: its label, or a name it adopted).
-    listed: dict[str, dict[str, str]] = {}
-    for line in (await _docker("docker ps", "ps", "-a", *filters,
-                               "--format", "{{.Names}}|{{.Labels}}", timeout=LIST_SEC)).splitlines():
-        name, _, raw = line.strip().partition("|")
-        if name:
-            listed[name] = {
-                k.strip(): v.strip() for k, sep, v in
-                (part.partition("=") for part in raw.split(",")) if sep and k.strip()}
-    found = [n for n in wanted if n in listed and names_mod.owned(n, listed[n])]
-    if not found:
+    listed = {n.strip() for n in (await _docker(
+        "docker ps", "ps", "-a", *filters, "--format", "{{.Names}}", timeout=LIST_SEC)).splitlines()}
+    here = [n for n in wanted if n in listed]
+    allowed: list[str] = []
+    left: list[str] = []            # found, and not this house's to remove
+    bases: set[str] = set()         # the adopted sets this house may release
+    for n in here:
+        labels = await _labels(n)
+        if not names_mod.owned(n, labels):
+            left.append(n)
+            continue
+        if names_mod.supported():
+            # An adopted name is removed only under the claim of its own set,
+            # whatever the Container name setting says now (names.guard).
+            try:
+                await names_mod.guard(n, fresh=True)
+            except names_mod.ClaimedElsewhere as e:
+                log.warning("kiwix: uninstall (%s): left %s alone: %s", data, n, e)
+                left.append(n)
+                continue
+            except names_mod.NotSettled as e:
+                raise CleanupError(
+                    f"it can't be told yet whether the Kiwix server '{n}' is this house's "
+                    f"({e}), so none was removed") from None
+            if names_mod.adopted_only(n, labels):
+                bases.add(names_mod.set_base(n))
+        allowed.append(n)
+    for n in wanted:                # a set whose container is already gone keeps no claim
+        if n not in left and names_mod.adopted_only(n, {}):
+            bases.add(names_mod.set_base(n))
+    if not allowed:
         log.info("kiwix: uninstall (%s): no Kiwix server container to remove", data)
-        return
-    await _docker("docker rm", "rm", "-f", *found, timeout=RM_SEC)
-    log.info("kiwix: uninstall (%s): removed %s", data, ", ".join(found))
+    else:
+        await _docker("docker rm", "rm", "-f", *allowed, timeout=RM_SEC)
+        log.info("kiwix: uninstall (%s): removed %s", data, ", ".join(allowed))
+    # Last, and only when it is this house's: the claim of each adopted set
+    # removed (never one of a set that was left).
+    for base in sorted(bases):
+        try:
+            await names_mod.release(base)
+        except names_mod.NotSettled as e:
+            log.info("kiwix: uninstall: the claim volume %s was not removed (%s)", base, e)
+    if left:
+        quoted = ", ".join(f"'{n}'" for n in left)
+        raise CleanupError(
+            f"the Kiwix container {quoted} on this machine is not this house's "
+            "(it belongs to another Domovoi house, or this house can't tell), so it "
+            "was left running; remove it by hand if it is this house's own")

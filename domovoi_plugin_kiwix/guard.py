@@ -42,6 +42,10 @@ async def expectation(sdk: PluginSDK) -> Any:
     except names.NotSettled:
         return ContainerExpectation.unmanaged(
             "the Kiwix server waits until this house's container name is settled")
+    if server.refused():
+        # Another house's server holds the name: this house expects nothing there.
+        return ContainerExpectation.unmanaged(
+            "the Kiwix server under this name belongs to another Domovoi house")
     wanted_image = str(cfg.image_tag)
     row = await server.read_row(sdk)
     if row is None or not server.converged_once():

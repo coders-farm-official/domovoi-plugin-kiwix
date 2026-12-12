@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.5.1
+
+- A server kept under the old name now has to be provably this house's.
+  When two Domovoi houses on one machine both ran the Library before
+  Domovoi 1.6.0, or a house is restored from a backup next to the original,
+  both can hold a record that matches the one old server. The record is no
+  longer enough: the first house to act on that server makes a small claim
+  volume next to it (`domovoi-kiwix-claim`, labelled with the house), and
+  before this house stops, removes, replaces or starts the server it checks
+  the claim is its own. When it is another house's, nothing is changed, and
+  the Library says so: "The Kiwix container 'domovoi-kiwix' on this machine
+  belongs to another Domovoi house, so this house leaves it alone." The
+  Container name setting is the way to give this house its own server.
+  Uninstalling removes the claim last, and only when it is this house's. A
+  house that adopted its server in 1.5.0 makes its claim the first time it
+  acts.
+- On an older Domovoi, where there is no house identity and so no claim,
+  a container that carries a house label is another house's, and is never
+  stopped, replaced or removed.
+- Uninstalling removes only this house's container on Domovoi 1.6.0 and
+  later; on older Domovoi it never touches another house's.
+- When this house's own server can't start because an older server under the
+  old name still holds the port, the Library now says so in plain words: it
+  names that container and the two ways out (remove it by hand if it is this
+  house's own, or give this house's server a different HTTP port).
+- If Docker can't be reached for a moment, the server is no longer read as
+  "missing": its status stays unknown until Docker answers.
+- A server is never made without the house label its name calls for: while
+  the house can't say who it is, it waits instead.
+- The server card a household device reads no longer carries this house's
+  name suffix or the core's and Docker's own error text while the server
+  waits for its name; an admin still sees both in the logs.
+- The Container name setting is checked when it is saved: letters, digits,
+  `_`, `.` and `-`, starting with a letter or digit, at most 100 characters.
+- The README's by-hand removal command names this house's container.
+- Known limits. A restore from another house's backup brings that house's
+  decision and server record with it. The claim now decides: the other
+  house's server is left alone and the admin is told, and this house gets
+  its own server by changing the Container name setting. Purge deletes
+  every `.part` file in the archive folder's `.incoming` folder, so two
+  houses that share one archive folder lose each other's unfinished
+  downloads (books are never touched); give each house its own archive
+  folder.
+- Known limit: `docker volume prune -a` removes an unused claim volume; the
+  next house to act on the server makes it again.
+- Known limit: two houses that both adopted the old server under 1.5.0 are
+  settled by whichever acts first; the other is refused and told. The claim records which house acted first, not which house made the server: while the original house hasn't claimed it yet (it still runs an older Domovoi or an older version of this plugin), a copy restored from its backup that runs this version first takes the server.
+- An uninstall that finds a Kiwix container it must leave (another house's, or
+  one this house can't tell is its own) now says so in the uninstall result
+  instead of skipping it silently. A claim is always taken from the server's
+  own name, so changing the Container name setting never opens the old
+  server to this house's uninstall.
+- A Container name stored before the check (too long, say) no longer stops the
+  plugin loading: the server waits and says the setting isn't a name Docker
+  takes, until a valid one is saved.
+
 ## 1.5.0
 
 - The plugin is now public at https://github.com/coders-farm-official/domovoi-plugin-kiwix, and its
@@ -21,10 +77,9 @@
   server waits: nothing is started, stopped or removed until it can tell.
 - Known limits. A Library server whose containers were already removed by an
   uninstall that kept its data, before this version, is not taken over
-  on reinstall: it starts as a new server on your archive folder (your books are files and are kept). Two Domovoi houses running as the same user on one Docker
+  on reinstall: it starts as a new server on your archive folder (your books are files and are kept). Two Domovoi houses on one Docker
   share the folders this check looks at, so both could take over one
-  existing set; separate WSL distros (the Windows installer) are not
-  affected.
+  existing set; 1.5.1 fixes that with a claim.
 - Older Domovoi versions keep the old name, as before.
 
 ## 1.4.7
